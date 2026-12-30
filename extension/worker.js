@@ -24,7 +24,7 @@ async function run({url,rest}){
     .map(s=>s.replace(/^[\s.,:\-\d)]*(?:(?:and|then|please)\s+)*/i,'').replace(/[.]+$/,'')).filter(Boolean)
   for(const step of steps){
     let done=false
-    for(let i=0;i<30;i++){
+    for(let i=0;i<(starlight?90:30);i++){
       await delay(400)
       const current=await chrome.tabs.get(tab.id)
       if(current.status!=='complete')continue
@@ -43,10 +43,24 @@ function perform(step,origin){
   const clean=s=>s.trim().replace(/^["“']|["”']$/g,'').toLowerCase().replace(/\s+/g,' ')
   const visible=selector=>Array.from(document.querySelectorAll(selector)).filter(el=>el.getClientRects().length && !el.disabled && getComputedStyle(el).visibility==='visible')
   if(step==='Submit prefilled Starlight login' && origin==='https://www.starlightcinemas.com'){
-    const form=document.querySelector('#subHeader-login-loyalty-username')?.form
-    if(!form || !form.querySelector('#subHeader-login-loyalty-password'))return false
+    const email=visible('#subHeader-login-loyalty-username')[0]
+    const form=email?.form
+    const password=form?.querySelector('#subHeader-login-loyalty-password')
+    if(!password || form.dataset.voiceSubmitted)return false
     const submit=form.querySelector('button[type=submit]')
-    if(!submit || submit.disabled || !submit.getClientRects().length || clean(submit.innerText)!=='log in')return false
+    if(!submit || !submit.getClientRects().length || !/^log\s*in$/.test(clean(submit.innerText)))return false
+    if(submit.disabled){
+      if(!email.value || !password.value.length || form.dataset.voiceChecked)return false
+      form.dataset.voiceChecked='1'
+      // Starlight re-renders both inputs on the first change. Notify the
+      // password field first so only the email may need restoring.
+      const address=email.value
+      password.dispatchEvent(new Event('input',{bubbles:true}))
+      if(!email.value)Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(email,address)
+      email.dispatchEvent(new Event('input',{bubbles:true}))
+      return false
+    }
+    form.dataset.voiceSubmitted='1'
     submit.click()
     return 'ok'
   }
