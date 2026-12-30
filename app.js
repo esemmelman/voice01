@@ -4,98 +4,119 @@ const url = 'https://fgomaujsdblpzxhnnqrg.supabase.co/rest/v1/voice01_notes'
 const device = localStorage.voice01Device ||= crypto.randomUUID()
 const headers = {apikey:'sb_publishable_JOUqLZDnfGu_yCa6k6FVDQ_AYwpr72i', 'x-client-info':device,'Content-Type':'application/json'}
 const notes = JSON.parse(localStorage.voice01Notes || '[]')
+const list=$('ul'), editor=$('textarea')
+let selected, debounce, syncing=false
+function cache(){
+  localStorage.voice01Notes=JSON.stringify(notes)
+}
+function select(note){
+  selected=note
+  for(const option of list.children){
+    option.ariaSelected=String(option.id===note.id)
+    option.tabIndex=option.id===note.id?0:-1
+  }
+  $('main').hidden=false
+  $('h1').textContent=note.body
+  editor.value=note.instructions || ''
+  savedState()
+}
+function savedState(){
+  $('output').textContent=selected?.dirty ? 'Saving…' : selected?.instructions ? 'Saved' : ''
+}
+$('#back').onclick=()=>{$('main').hidden=true}
+editor.oninput=()=>{
+  selected.instructions=editor.value
+  selected.dirty=true
+  cache()
+  savedState()
+  clearTimeout(debounce)
+  debounce=setTimeout(sync,450)
+}
+editor.onblur=()=>{if(selected?.dirty)sync()}
 function render(){
   notes.sort((a,b)=>b.created_at.localeCompare(a.created_at))
-  localStorage.voice01Notes = JSON.stringify(notes)
-  $('b').textContent = notes.length
-  $('ul').replaceChildren(...notes.map(note=>{
-    const row=document.createElement('li'), time=document.createElement('time')
+  cache()
+  list.replaceChildren(...notes.map((note,index)=>{
+    const row=document.createElement('li')
+    row.id=note.id
+    row.role='option'
     row.textContent=note.body
-    time.textContent=new Date(note.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-    row.append(time)
+    row.ariaSelected=String(selected===note)
+    row.tabIndex=(selected?selected===note:index===0)?0:-1
+    row.onclick=()=>{select(note);editor.focus()}
+    row.onkeydown=e=>{
+      if(['Enter',' '].includes(e.key)){e.preventDefault();row.click()}
+      if(['ArrowDown','ArrowUp'].includes(e.key)){
+        e.preventDefault()
+        const next=notes[index+(e.key==='ArrowDown'?1:-1)]
+        if(next){select(next);document.getElementById(next.id).focus()}
+      }
+    }
     return row
   }))
 }
-let syncing=false
-async function sync(){
+async function sync(refresh=false){
   if(syncing)return
   syncing=true
-  footer.className=''
-  footer.textContent='Syncing…'
   try{
-    const response=await fetch(url+'?device=eq.'+device+'&order=created_at.desc',{headers})
-    if(!response.ok)throw Error()
-    for(const row of await response.json()){
-      if(!notes.some(n=>n.id===row.id))notes.push(row)
-    }
-    render()
-    while(notes.some(n=>n.pending)){
-      const note=notes.find(n=>n.pending)
-      const {pending,...data}=note
-      const result=await fetch(url,{method:'POST',headers:{...headers,Prefer:'resolution=ignore-duplicates'},body:JSON.stringify(data)})
-      if(!result.ok)throw Error()
-      delete note.pending
+    if(refresh){
+      const response=await fetch(url+'?device=eq.'+device+'&order=created_at.desc',{headers})
+      if(!response.ok)throw Error()
+      for(const row of await response.json()){
+        const local=notes.find(n=>n.id===row.id)
+        if(!local)notes.push(row)
+        else if(!local.dirty && selected!==local)Object.assign(local,row)
+      }
       render()
     }
-    footer.textContent='Synced'
-    footer.className='ok'
+    while(notes.some(n=>n.pending || n.dirty)){
+      const note=notes.find(n=>n.pending || n.dirty)
+      const {pending,dirty,...data}=note
+      const result=pending ?
+        await fetch(url,{method:'POST',headers:{...headers,Prefer:'resolution=ignore-duplicates'},body:JSON.stringify(data)}) :
+        await fetch(url+'?id=eq.'+note.id,{method:'PATCH',headers:{...headers,Prefer:'return=representation'},body:JSON.stringify({instructions:data.instructions})})
+      if(!result.ok || (!pending && !(await result.json()).length))throw Error()
+      if(!pending && data.instructions===note.instructions)delete note.dirty
+      delete note.pending
+      cache()
+      savedState()
+    }
+    footer.textContent=''
   }catch{
-    footer.textContent='Sync unavailable · Retrying in 30 seconds'
-    setTimeout(sync,30000)
+    footer.textContent='Sync unavailable · Retrying shortly'
+    if(selected?.dirty)$('output').textContent='Saved locally'
+    setTimeout(()=>sync(true),15000)
   }finally{syncing=false}
 }
 render()
-sync()
-window.addEventListener('online',sync)
-
-const ctx=$('canvas').getContext('2d')
-const gradient=ctx.createLinearGradient(0,0,1080,0)
-;['#998bff00','#6346ff','#9956ed','#5688ff','#5688ff00'].forEach((c,i)=>gradient.addColorStop(i/4,c))
-ctx.strokeStyle=gradient
-ctx.lineWidth=2
-function wave(t=0){
-  ctx.clearRect(0,0,1080,320)
-  for(let j=0;j<36;j++){
-    ctx.beginPath()
-    for(let x=0;x<=1080;x+=3){
-      const a=(x-540)/230
-      ctx.lineTo(x,160+128*Math.exp(-a*a*.65)*Math.sin(4*a+j*.062+t)*Math.cos(a+j*.047))
-    }
-    ctx.stroke()
-  }
-}
-wave()
+sync(true)
+window.addEventListener('online',()=>sync(true))
 const Recognition=window.SpeechRecognition || window.webkitSpeechRecognition
-let active, timer, draft='', animation
-function status(label,title,hint){
-  words.textContent=label
-  $('h1').textContent=title
-  $('p').textContent=hint
-}
-function finish(message){
+let active, timer, draft=''
+function finish(){
   clearTimeout(timer)
-  clearInterval(animation)
+
   const old=active
   active=null
   old?.abort()
   mic.className=''
-  wave()
+
   if(draft){
     notes.unshift({id:crypto.randomUUID(),device,body:draft,created_at:new Date().toISOString(),pending:true})
     draft=''
     render()
     sync()
-    message='Note saved'
+
   }
-  status('Tap to speak',message,'Tap the microphone to start a note.')
+  words.textContent='Tap to speak'
 }
 function countdown(){
   clearTimeout(timer)
-  timer=setTimeout(()=>finish('Ready to listen'),3000)
+  timer=setTimeout(()=>finish(),3000)
 }
 function listen(){
   if(active)return
-  if(!Recognition)return status('Speech unavailable · Try Chrome','Speech unavailable','Open in a browser with speech recognition.')
+  if(!Recognition)return words.textContent='Speech unavailable · Try Chrome'
   const r=active=new Recognition()
   r.continuous=true
   r.interimResults=true
@@ -103,9 +124,8 @@ function listen(){
   r.onstart=()=>{
     if(active!==r)return
     mic.className='live'
-    status('Listening…','Listening…','Pause for 3 seconds to save your note.')
-    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
-      animation=setInterval(()=>wave(Date.now()/800),50)
+    words.textContent='Listening…'
+
   }
   r.onresult=e=>{
     if(active!==r)return
@@ -117,14 +137,14 @@ function listen(){
   }
   r.onspeechstart=()=>{if(active===r)clearTimeout(timer)}
   r.onspeechend=()=>{if(active===r && draft)countdown()}
-  r.onend=()=>{if(active===r && !draft)finish('Ready to listen')}
+  r.onend=()=>{if(active===r && !draft)finish()}
   r.onerror=e=>{
     if(active!==r || draft)return
-    finish('Ready to listen')
-    if(e.error==='not-allowed')words.textContent='Tap to allow microphone access'
+    finish()
+    if(e.error==='not-allowed')words.textContent='Tap to speak'
     else if(e.error!=='no-speech')words.textContent='Speech error ('+e.error+') · Tap to retry'
   }
-  try{r.start()}catch{finish('Ready to listen')}
+  try{r.start()}catch{finish()}
 }
 mic.onclick=listen
 listen()
