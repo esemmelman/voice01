@@ -27,6 +27,10 @@ async function run({url,rest}){
     for(let i=0;i<(starlight?90:30);i++){
       await delay(400)
       const current=await chrome.tabs.get(tab.id)
+      if(step==='Submit prefilled Starlight login'){
+        const [res]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:watchLogin})
+        return res.result || 'Check the Starlight tab.'
+      }
       if(current.status!=='complete')continue
       if(!current.url || new URL(current.url).origin!==site.origin)return 'Site changed. Continue manually at “'+step+'”.'
       const [response]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:perform,args:[step,site.origin]})
@@ -42,28 +46,6 @@ function perform(step,origin){
   if(location.origin!==origin)return 'stop'
   const clean=s=>s.trim().replace(/^["“']|["”']$/g,'').toLowerCase().replace(/\s+/g,' ')
   const visible=selector=>Array.from(document.querySelectorAll(selector)).filter(el=>el.getClientRects().length && !el.disabled && getComputedStyle(el).visibility==='visible')
-  if(step==='Submit prefilled Starlight login' && origin==='https://www.starlightcinemas.com'){
-    const email=visible('#subHeader-login-loyalty-username')[0]
-    const form=email?.form
-    const password=form?.querySelector('#subHeader-login-loyalty-password')
-    if(!password || form.dataset.voiceSubmitted)return false
-    const submit=form.querySelector('button[type=submit]')
-    if(!submit || !submit.getClientRects().length || !/^log\s*in$/.test(clean(submit.innerText)))return false
-    if(submit.disabled){
-      if(!email.value || !password.value.length || form.dataset.voiceChecked)return false
-      form.dataset.voiceChecked='1'
-      // Starlight re-renders both inputs on the first change. Notify the
-      // password field first so only the email may need restoring.
-      const address=email.value
-      password.dispatchEvent(new Event('input',{bubbles:true}))
-      if(!email.value)Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(email,address)
-      email.dispatchEvent(new Event('input',{bubbles:true}))
-      return false
-    }
-    form.dataset.voiceSubmitted='1'
-    submit.click()
-    return 'ok'
-  }
   const click=step.match(/^(?:click|tap|select|choose|press|open)(?: on)?\s+(?:the )?(.+?)(?: button| link)?$/i)
   if(click){
     const label=clean(click[1])
@@ -93,4 +75,70 @@ function perform(step,origin){
     input.form.requestSubmit()
   }
   return 'ok'
+}
+
+function watchLogin(){
+  if(location.origin!=='https://www.starlightcinemas.com')return 'Site changed.'
+  return new Promise(resolve=>{
+    const banner=document.createElement('div')
+    banner.setAttribute('role','status')
+    banner.style.cssText='position:fixed;bottom:22px;left:16px;z-index:2147483647;background:#292347;color:white;font:15px/1.45 system-ui;padding:14px;border-radius:10px;max-width:min(365px,85vw);box-shadow:0 3px 16px #0004'
+    document.body.append(banner)
+    const show=msg=>{banner.textContent='Voice01 1.2 · '+msg}
+    const start=Date.now()
+    let finished=false, enabledAt=0, checkedAt=0, attempts=0, currentForm
+    const finish=msg=>{
+      if(finished)return
+      finished=true
+      clearInterval(timer)
+      document.removeEventListener('submit',submitted,true)
+      show(msg)
+      setTimeout(()=>banner.remove(),6500)
+      resolve(msg)
+    }
+    function submitted(e){
+      if(e.target===currentForm)finish('Login form submitted. Check Starlight for the result.')
+    }
+    document.addEventListener('submit',submitted,true)
+    const timer=setInterval(()=>{
+      const now=Date.now()
+      if(now-start>90000)return finish('Timed out waiting for Starlight. Please sign in manually.')
+      const email=Array.from(document.querySelectorAll('#subHeader-login-loyalty-username')).find(el=>el.getClientRects().length)
+      const form=email?.form
+      const password=form?.querySelector('#subHeader-login-loyalty-password')
+      const button=form?.querySelector('button[type=submit]')
+      if(!password || !button || !button.getClientRects().length || !/^log\s*in$/i.test(button.innerText.trim())){
+        if(currentForm)return finish('Login panel closed.')
+        show('Waiting for the Starlight login form…')
+        return
+      }
+      currentForm=form
+      if(button.disabled || button.matches(':disabled')){
+        enabledAt=0
+        if(!email.value || !password.value.length){
+          show('Waiting for Chrome autofill. Click the email field and select your saved login if needed.')
+          return
+        }
+        show('Waiting for Starlight to enable Log In…')
+        if(attempts>=3 || now-checkedAt<1600)return
+        attempts++
+        checkedAt=now
+        const address=email.value
+        password.dispatchEvent(new Event('input',{bubbles:true}))
+        password.dispatchEvent(new Event('change',{bubbles:true}))
+        if(!email.value)Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(email,address)
+        email.dispatchEvent(new Event('input',{bubbles:true}))
+        email.dispatchEvent(new Event('change',{bubbles:true}))
+        return
+      }
+      if(!enabledAt)enabledAt=now
+      if(now-enabledAt<450)return
+      clearInterval(timer)
+      show('Submitting…')
+      button.click()
+      if(!finished && form.isConnected && !button.disabled && form.checkValidity())form.requestSubmit(button)
+      if(!finished)finish('Starlight did not submit. Check the login fields.')
+    },200)
+    show('Waiting for Starlight…')
+  })
 }
