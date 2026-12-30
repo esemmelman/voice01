@@ -17,6 +17,8 @@ async function run({url,rest}){
     }
     if(!await chrome.permissions.contains(permission))return 'Site access needed. Run again to allow it.'
   }
+  if(site.hostname==='docs.google.com' && /^\/spreadsheets\/d\/[\w-]+\/edit$/.test(site.pathname) &&
+     /^scroll to today['’]?s date\.?$/i.test(rest))return openToday(site)
   const tab=await chrome.tabs.create({url})
   const starlight=site.origin==='https://www.starlightcinemas.com' &&
     /^click on the ["“]?person["”]? icon and use the default values and click submit\.?$/i.test(rest)
@@ -141,4 +143,36 @@ function watchLogin(){
     },200)
     show('Waiting for Starlight…')
   })
+}
+
+async function openToday(site){
+  const hash=new URLSearchParams(site.hash.slice(1))
+  const gid=hash.get('gid') || site.searchParams.get('gid') || '0'
+  hash.set('gid',gid)
+  const now=new Date()
+  const lookup=new URL(site.pathname.replace(/edit$/,'gviz/tq'),site.origin)
+  lookup.search=new URLSearchParams({gid,range:'A1:A',headers:'0',tqx:'out:json'})
+  let message
+  try{
+    const response=await fetch(lookup,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(7000)})
+    if(!response.ok)throw Error()
+    const source=await response.text()
+    const {table}=JSON.parse(source.slice(source.indexOf('{'),source.lastIndexOf('}')+1))
+    const target=[now.getFullYear(),now.getMonth(),now.getDate()].join(',')
+    const serial=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000+25569
+    const index=table.rows.findIndex(row=>{
+      const value=row.c?.[0]?.v
+      if(typeof value==='number')return Math.floor(value)===serial
+      const parts=/^Date\((\d+),(\d+),(\d+)/.exec(value)
+      return parts && parts.slice(1).map(Number).join(',')===target
+    })
+    if(index<0)throw Error()
+    hash.set('range','A'+(index+1))
+    message='Opening today’s date at A'+(index+1)
+  }catch{
+    message=hash.has('range')?'Using saved location '+hash.get('range')+' because the live date could not be verified.':'Could not locate today in column A. Opening the sheet.'
+  }
+  site.hash=hash
+  await chrome.tabs.create({url:site.href})
+  return message
 }

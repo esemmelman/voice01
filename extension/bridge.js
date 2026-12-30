@@ -1,3 +1,4 @@
+document.documentElement.dataset.sheetToday='1'
 document.documentElement.dataset.voiceRunner='1'
 window.addEventListener('voice-run',async e=>{
   const {id,url,rest}=e.detail

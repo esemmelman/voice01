@@ -52,6 +52,17 @@ function execute(note){
   try{
     address=new URL(match[0].replace(/[.,;!?)]+$/,'').replace(/^www\./i,'https://www.'))
   }catch{info.textContent='Check the URL in Edit.';return}
+  const rest=text.slice(match.index+match[0].length).trim()
+  const todaySheet=address.hostname==='docs.google.com' && address.pathname.startsWith('/spreadsheets/d/') &&
+    /^scroll to today['’]?s date\.?$/i.test(rest)
+  const now=new Date()
+  const key=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')
+  const row=todaySheet && note.sheet_rows?.[key]
+  if(Number.isInteger(row)){
+    const params=new URLSearchParams(address.hash.slice(1))
+    params.set('range','A'+row)
+    address.hash=params
+  }
   const link=document.createElement('a')
   link.href=address.href
   link.target='_blank'
@@ -59,8 +70,7 @@ function execute(note){
   link.textContent='Open '+address.hostname
   panel.insertBefore(link,info)
   edit.style.marginRight='16px'
-  const rest=text.slice(match.index+match[0].length).trim()
-  if(rest && document.documentElement.dataset.voiceRunner){
+  if(rest && document.documentElement.dataset.voiceRunner && (!todaySheet || document.documentElement.dataset.sheetToday)){
     info.textContent='Starting…'
     const id=crypto.randomUUID()
     window.addEventListener('voice-result',function result(e){
@@ -69,6 +79,12 @@ function execute(note){
       if(e.detail.done)window.removeEventListener('voice-result',result)
     })
     window.dispatchEvent(new CustomEvent('voice-run',{detail:{id,url:address.href,rest}}))
+    return
+  }
+  if(todaySheet && row){
+    const tab=window.open('about:blank','_blank')
+    if(tab){tab.opener=null;tab.location.replace(address.href)}
+    info.textContent=tab?'Opening today’s date at A'+row:'Pop-up blocked. Use the link above.'
     return
   }
   if(rest){
