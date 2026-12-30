@@ -1,0 +1,82 @@
+chrome.runtime.onMessage.addListener((request,sender,reply)=>{
+  if(!sender.url?.startsWith('https://esemmelman.github.io/voice01/'))return
+  run(request).then(reply,err=>reply(err.message))
+  return true
+})
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function run({url,rest}){
+  const site=new URL(url)
+  if(site.protocol!=='https:')return 'Automation requires an HTTPS URL.'
+  const permission={origins:[site.origin+'/*']}
+  if(!await chrome.permissions.contains(permission)){
+    const access=await chrome.tabs.create({url:chrome.runtime.getURL('access.html')+'#'+site.origin})
+    for(let i=0;i<60;i++){
+      if(await chrome.permissions.contains(permission))break
+      if(!await chrome.tabs.get(access.id).catch(()=>null))break
+      await delay(500)
+    }
+    if(!await chrome.permissions.contains(permission))return 'Site access needed. Run again to allow it.'
+  }
+  const tab=await chrome.tabs.create({url})
+  const starlight=site.origin==='https://www.starlightcinemas.com' &&
+    /^click on the ["“]?person["”]? icon and use the default values and click submit\.?$/i.test(rest)
+  const steps=starlight?['Click loyalty access','Submit prefilled Starlight login']:rest.split(/[\n;]+|[.,]?\s+(?:and\s+)?then\s+|\.\s+|,\s+(?=click|select|search|type|enter)/i)
+    .map(s=>s.replace(/^[\s.,:\-\d)]*(?:(?:and|then|please)\s+)*/i,'').replace(/[.]+$/,'')).filter(Boolean)
+  for(const step of steps){
+    let done=false
+    for(let i=0;i<30;i++){
+      await delay(400)
+      const current=await chrome.tabs.get(tab.id)
+      if(current.status!=='complete')continue
+      if(!current.url || new URL(current.url).origin!==site.origin)return 'Site changed. Continue manually at “'+step+'”.'
+      const [response]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:perform,args:[step,site.origin]})
+      if(response.result==='stop')return 'Continue manually at “'+step+'”.'
+      if(response.result==='ok'){done=true;break}
+    }
+    if(!done && starlight)return 'Complete sign-in in the Starlight tab. The login controls were unavailable or not autofilled.'
+    if(!done)return 'Could not find a unique control for “'+step+'”.'
+  }
+  return 'Ran '+steps.length+' steps. Check the opened tab.'
+}
+function perform(step,origin){
+  if(location.origin!==origin)return 'stop'
+  const clean=s=>s.trim().replace(/^["“']|["”']$/g,'').toLowerCase().replace(/\s+/g,' ')
+  const visible=selector=>Array.from(document.querySelectorAll(selector)).filter(el=>el.getClientRects().length && !el.disabled && getComputedStyle(el).visibility==='visible')
+  if(step==='Submit prefilled Starlight login' && origin==='https://www.starlightcinemas.com'){
+    const form=document.querySelector('#subHeader-login-loyalty-username')?.form
+    if(!form || !form.querySelector('#subHeader-login-loyalty-password'))return false
+    const submit=form.querySelector('button[type=submit]')
+    if(!submit || submit.disabled || !submit.getClientRects().length || clean(submit.innerText)!=='log in')return false
+    submit.click()
+    return 'ok'
+  }
+  const click=step.match(/^(?:click|tap|select|choose|press|open)(?: on)?\s+(?:the )?(.+?)(?: button| link)?$/i)
+  if(click){
+    const label=clean(click[1])
+    if(/\b(pay|confirm|delete|send|submit|purchase|buy|order|book|reserve|checkout|subscribe|agree|authorize|donate|transfer)\b/i.test(label))return 'stop'
+    const hits=visible('a[href],button,[role=button],input[type=button]').filter(el=>[el.innerText,el.getAttribute('aria-label'),el.value].some(v=>v && clean(v)===label))
+    if(hits.length!==1)return false
+    const el=hits[0]
+    if(el.form && el.type==='submit' || el.href && new URL(el.href).origin!==origin)return 'stop'
+    el.click()
+    return 'ok'
+  }
+  const search=step.match(/^search(?: for)?\s+(.+)$/i)
+  const fill=step.match(/^(?:type|enter)\s+(.+?)\s+(?:in|into)\s+(?:the )?(.+?)(?: field)?$/i)
+  if(!search && !fill)return 'stop'
+  const inputs=visible('input[type=search],input[type=text],input:not([type])').filter(el=>{
+    const labels=[el.name,el.placeholder,el.getAttribute('aria-label'),el.labels?.[0]?.innerText].filter(Boolean)
+    return search ? el.type==='search'||labels.some(l=>/search|^q$/i.test(l)) : labels.some(l=>clean(l)===clean(fill[2]))
+  })
+  if(inputs.length!==1)return false
+  const input=inputs[0]
+  const value=(search||fill)[1].replace(/^["“']|["”']$/g,'')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value)
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+  input.dispatchEvent(new Event('change',{bubbles:true}))
+  if(search){
+    if(!input.form || input.form.method!=='get' || new URL(input.form.action).origin!==origin)return 'stop'
+    input.form.requestSubmit()
+  }
+  return 'ok'
+}

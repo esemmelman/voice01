@@ -21,10 +21,19 @@ h1{font-size:24px;margin:0 0 18px;overflow:auto;max-height:30%;overflow-wrap:any
 textarea{resize:none;flex:1;width:100%;font:16px/1.7 system-ui;color:inherit;border:none;border-top:1px solid #eeeef4;padding:18px 0;outline:none}
 output{color:#727488;font-size:12px;text-align:right}
 @media(max-width:650px){aside{width:100%}main{position:fixed;inset:0;background:white;padding:0}article{height:100dvh;border:none}#back{display:block;align-self:start;margin-bottom:20px}}
+#menu{position:fixed;z-index:4;padding:5px;background:white;border:1px solid #ddd;border-radius:10px;box-shadow:0 6px 24px #16133522}
+#menu button{display:block;text-align:left;width:130px;border:none}
+#menu button:hover{background:#efedff}
+#remove{color:#b22}
+#title{font:600 22px system-ui;border:none;color:inherit;margin-bottom:16px}
+#notice,#run{font-size:14px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap}
+#run{overflow:auto}
+#notice button{display:block;margin:5px 0}
 </style>
 <aside><button id="voice"><span>Tap to speak</span></button>
-<ul role="listbox" aria-label="Notes"></ul><footer></footer></aside>
-<main hidden><article><button id="back">← List</button><h1></h1>
+<div id="notice" role="status"></div><ul role="listbox" aria-label="Notes"></ul><footer></footer></aside>
+<main hidden><article><button id="back">← List</button><h1></h1><div id="run" hidden></div><input id="title" aria-label="Item name">
 <textarea placeholder="Type instructions…" aria-label="Instructions"></textarea>
 <output aria-live="polite"></output></article></main>
-<script src="app.js"></script></html>
+<div id="menu" hidden><button id="edit">Edit</button><button id="remove">Delete</button></div>
+<script src="actions.js"></script><script src="app.js"></script></html>
